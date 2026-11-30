@@ -136,11 +136,13 @@ function runJsLib(
 }
 
 /** 搜索限流判定（WS 源 searchUpdate 批量更新漏桶策略）：
- *  站点行为（用户拍板）——搜索提交（带 srchtxt）正常处理时不管有没有结果，
- *  都 302 到带 kw 参数的 searchid 结果页；被限流/拒答时不产生 kw（302 回无参
- *  搜索首页，或原地渲染提示页停在提交 URL）。故以最终 URL 是否带 kw 判定。
+ *  站点行为（2026-11-30 论坛改版后实测）——搜索提交（带 srchtxt）正常处理时
+ *  不管有没有结果，都 302 到带 searchid 的结果页（改版后统一无 kw）；被限流/
+ *  拒答的两形态都不带 searchid（302 回无参搜索首页，或原地渲染提示页停在提交
+ *  URL）。故以最终 URL 是否带 searchid 判定，仍只看 URL 参数不看 body/容器。
  *  脚本 1.3.34 起检测到限流文案时显式上报 rateLimited（页面自白，站点改版
- *  免疫）——调用侧显式信号优先，本函数作 URL 形态推断兜底（旧脚本无显式字段） */
+ *  免疫）——调用侧显式信号优先，本函数作 URL 形态推断兜底（旧脚本无显式字段）。
+ *  调用侧已保证：最终 URL 带 searchid= 时短路直接不判（显式信号也不判） */
 function isSearchRateLimitedRedirect(
   requestUrl: string,
   finalUrl: string,
@@ -148,7 +150,8 @@ function isSearchRateLimitedRedirect(
   try {
     const req = new URL(requestUrl);
     if (!req.searchParams.has("srchtxt")) return false;
-    return !new URL(finalUrl).searchParams.has("kw");
+    const fin = new URL(finalUrl);
+    return !fin.searchParams.has("searchid") && !fin.searchParams.has("kw");
   } catch {
     return false;
   }
@@ -2271,12 +2274,16 @@ export async function getChapterList(
     firstPageBaseUrl = res.url;
     // WS 源搜索限流检测（用户拍板漏桶策略：批量更新只在被限流时挂起 concurrentRate
     // 时长）——脚本 1.3.34 起检测到限流文案显式上报 rateLimited（页面自白），
-    // 显式优先；URL 形态推断兜底（旧脚本无字段）：搜索提交正常处理必 302 到带 kw
-    // 的 searchid 结果页（不管有没有结果），最终 URL 无 kw 即被限流/拒答。
+    // 显式优先；URL 形态推断兜底（旧脚本无字段）：搜索提交正常处理必 302 到
+    // searchid 结果页（论坛改版后无 kw，2026-11-30 实测），最终 URL 无 searchid
+    // 即被限流/拒答。
+    // 用户拍板（2026-11-30）：最终 URL 带 searchid= 即视为正常结果页，一律不判
+    // 限流不重试——显式 rateLimited 信号也不例外（防脚本文案误报）。
     // 非 WS 源不做此检测
     if (
       sourceIsSearchUpdate &&
       source.enabledWebSocket === true &&
+      !/[?&]searchid=/.test(redirectUrl) &&
       (res.rateLimited === true ||
         isSearchRateLimitedRedirect(analyzeUrl.url, redirectUrl))
     ) {

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         ColorTxt 找书通道（油猴版 WS 客户端）
 // @namespace    colortxt-find-book
-// @version      1.3.40
+// @version      1.3.41
 // @description  连接 ColorTxt 桌面端 WS 服务（ws://127.0.0.1:8888/ws，与 Web 展示服务共用 8888 端口）：主 tab 持锁收任务，抓页任务开后台 tab 真实加载（导航执行 _dsign 挑战 JS 过墙）经 worker 池取页；表单 POST（附件购买）/ 附件下载同源 fetch。单连接锁 + 心跳 + 断线指数退避，行为清单见脚本内注释
 // @updateURL    http://127.0.0.1:8888/background.user.js
 // @downloadURL  http://127.0.0.1:8888/background.user.js
@@ -684,9 +684,11 @@
     /** 搜索结果短窗缓存（用户拍板 5 分钟，键=搜索词）：检查更新反复搜同一关键词是
      * 限流大户，短窗内同键任务直接回传不开 tab。任务 URL（srchtxt 形态）没有
      * searchid，且每次搜索生成的 searchid 都是新的，按 searchid 做键永远命中不了
-     * ——键统一为**搜索词**：读=任务 URL 的 srchtxt 解码值，写=真实结果 URL 的 kw
-     * 解码值（Discuz 302 把 srchtxt 换成 kw，两边解码后是同一个词）。限流/登录等
-     * 异常真实返回 URL 无 kw，取不到键天然不缓存，无需按任务 URL 做限流特征判定
+     * ——键统一为**搜索词**：读=任务 URL 的 srchtxt 解码值；写=真实结果 URL 的 kw
+     * 解码值（Discuz 302 可能带 kw），**改版后（2026-11-30 实测）结果页统一为
+     * searchid 形态无 kw/srchtxt，此时按回报侧取不到词，回落用命中任务的下发词
+     * （handlePageBroadcast matchedTaskSearchWord，与读侧同源同词）**。限流/登录等
+     * 异常页 URL 无 searchid 无 kw，天然不写缓存，无需按任务 URL 做限流特征判定
      * 与清洗。仅主 tab 内存（刷新即清，防 GM 存储膨胀，写入时顺手清过期条目） */
     const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
     const searchResultCache = new Map();
@@ -773,7 +775,11 @@
             console.log("[Cache] 广播回报已过期，丢弃");
             return;
         }
-        // 任务匹配先行（命中即 resolve，runFetchPageTask 续体回传服务器）
+        // 任务匹配先行（命中即 resolve，runFetchPageTask 续体回传服务器）。
+        // matchedTaskSearchWord：论坛改版后正常结果页是 searchid 形态，无 kw/srchtxt
+        // （2026-11-30 实测），worker 按 location.href 取不到搜索键——命中任务时记住
+        // 下发任务 URL 的 srchtxt 当缓存写入键（与读侧 extractSearchWord(url) 同源同词）
+        let matchedTaskSearchWord = "";
         for (const [taskId, task] of [...pendingFetchTasks]) {
             const want = normalizeTaskUrl(task.url);
             const taskThreadKey = extractThreadKey(task.url);
@@ -787,6 +793,7 @@
             if (matched) {
                 pendingFetchTasks.delete(taskId);
                 clearTimeout(task.timer);
+                if (!matchedTaskSearchWord) matchedTaskSearchWord = taskSearchWord;
                 // 整条消息回传（url=广播时真实最终 URL，服务端登录失效/限流判定靠它）
                 console.log(`[Cache] 广播回报命中任务回传（taskId=${taskId}）`);
                 task.resolve(msg);
@@ -795,13 +802,18 @@
         // 缓存写入延后（用户拍板：写缓存放回复服务器之后）——宏任务排在 resolve 触发
         // 的续体（sendJson 回服务器）之后执行，非任务消息同样落缓存
         setTimeout(() => {
-            if (msg.searchKey) {
-                if (msg.body && /id=["']?threadlist\b/i.test(msg.body)) {
-                    searchResultCache.set(msg.searchKey, { body: msg.body, url: msg.url, ts: Date.now() });
+            // 写入键=worker 侧搜索键，取不到时回落命中任务的下发词（srchtxt）；
+            // 结果页判定=URL 带 searchid 或 kw（拒答两形态——停留提交 URL、跳无参
+            // 搜索首页——都不带），#threadlist 守卫保留防提示页污染
+            const cacheSearchKey = msg.searchKey || matchedTaskSearchWord;
+            const isResultPage = /[?&](?:searchid|kw)=/i.test(msg.url);
+            if (cacheSearchKey) {
+                if (isResultPage && msg.body && /id=["']?threadlist\b/i.test(msg.body)) {
+                    searchResultCache.set(cacheSearchKey, { body: msg.body, url: msg.url, ts: Date.now() });
                     pruneSearchCache();
-                    console.log(`[Cache] 广播回报已写搜索缓存（键=${msg.searchKey}）`);
+                    console.log(`[Cache] 广播回报已写搜索缓存（键=${cacheSearchKey}）`);
                 } else if (msg.body) {
-                    console.log(`[Cache] 广播回报无结果列表容器，不写搜索缓存（键=${msg.searchKey}）`);
+                    console.log(`[Cache] 广播回报非结果页或无结果列表容器，不写搜索缓存（键=${cacheSearchKey}）`);
                 }
             }
             if (msg.threadKey && msg.body) {
