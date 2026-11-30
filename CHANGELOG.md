@@ -1,3 +1,13 @@
+## 3.8.26
+
+修复：
+
+- 论坛改版后（站点为应对搜索压力给搜索做了服务端缓存）搜索结果页统一为 searchid 形态且不带 kw，引发两个连锁问题（需配合油猴脚本 @1.3.41 自动更新）：
+  - 检查更新限流误判：正常 searchid 结果页被当作限流拒答，每本书挂起重试 3 轮、批量更新慢 3 倍。现最终 URL 带 searchid= 一律视为正常结果页，不判限流不重试（脚本显式 rateLimited 信号也不例外）；拒答两形态（最终 URL 无 searchid 也无 kw）仍按漏桶策略挂起 concurrentRate 时长重试
+  - 搜索 5 分钟缓存写键恒空：结果页 URL 取不到 kw/srchtxt 导致缓存永不写入。现主 tab 命中任务时以下发任务 URL 的搜索词（srchtxt）作缓存写入键，与读侧同源同词
+
+**Full Changelog**: https://github.com/repo-yh/ColorTxt-Fork/compare/v3.8.25...v3.8.26
+
 ## 3.8.25
 
 修复：
