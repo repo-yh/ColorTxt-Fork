@@ -35,6 +35,7 @@
   "overrides": {
     "sharp": "$sharp",
     "minimatch": "^11.0.10",
+    "tar": "^8.0.0",
     "@huggingface/transformers": {
       "sharp": "$sharp"
     },
