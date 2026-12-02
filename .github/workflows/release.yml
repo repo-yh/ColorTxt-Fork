@@ -45,7 +45,9 @@ jobs:
             prune_platform: linux
             builder_target: linux
             arch: arm64
-          - os: ubuntu-latest
+          # 钉死 24.04：ubuntu-latest 已滚动到 26.04（glibc 2.43），
+          # electron-builder 的 appimage-tools-runtime 内置旧 glibc lib 与新系统 basename/libsystemd 冲突，mksquashfs 起不来
+          - os: ubuntu-24.04
             name: Linux-x64
             prune_platform: linux
             builder_target: linux
